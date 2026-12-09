@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.workflow linguist-generated
+bin/unpack-asice text eol=lf
+*.sh text eol=lf
+*.py text eol=lf
+*.plist text eol=lf
+*.wflow text eol=lf

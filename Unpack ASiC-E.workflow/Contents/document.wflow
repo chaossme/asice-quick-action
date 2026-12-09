@@ -1,0 +1,369 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>AMApplicationBuild</key>
+	<string>523</string>
+	<key>AMApplicationVersion</key>
+	<string>2.10</string>
+	<key>AMDocumentVersion</key>
+	<string>2</string>
+	<key>actions</key>
+	<array>
+		<dict>
+			<key>action</key>
+			<dict>
+				<key>AMAccepts</key>
+				<dict>
+					<key>Container</key>
+					<string>List</string>
+					<key>Optional</key>
+					<true/>
+					<key>Types</key>
+					<array>
+						<string>com.apple.cocoa.string</string>
+					</array>
+				</dict>
+				<key>AMActionVersion</key>
+				<string>2.0.3</string>
+				<key>AMApplication</key>
+				<array>
+					<string>Automator</string>
+				</array>
+				<key>AMParameterProperties</key>
+				<dict>
+					<key>COMMAND_STRING</key>
+					<dict/>
+					<key>CheckedForUserDefaultShell</key>
+					<dict/>
+					<key>inputMethod</key>
+					<dict/>
+					<key>shell</key>
+					<dict/>
+					<key>source</key>
+					<dict/>
+				</dict>
+				<key>AMProvides</key>
+				<dict>
+					<key>Container</key>
+					<string>List</string>
+					<key>Types</key>
+					<array>
+						<string>com.apple.cocoa.string</string>
+					</array>
+				</dict>
+				<key>ActionBundlePath</key>
+				<string>/System/Library/Automator/Run Shell Script.action</string>
+				<key>ActionName</key>
+				<string>Run Shell Script</string>
+				<key>ActionParameters</key>
+				<dict>
+					<key>COMMAND_STRING</key>
+					<string># Generated from bin/unpack-asice. Do not edit this copy.
+export ASICE_QUICK_ACTION=1
+# Unpack an ASiC-E, ASiC-S, or ZIP container into a new folder next to it.
+#
+# This does not verify the electronic signature. The original container is
+# left in place. See README.md.
+set -euo pipefail
+
+TITLE="Unpack ASiC-E"
+MAX_BYTES="${ASICE_MAX_UNCOMPRESSED_BYTES:-2147483648}"
+MAX_ENTRIES="${ASICE_MAX_ENTRIES:-10000}"
+
+usage() {
+  cat &lt;&lt;'EOF'
+Usage: unpack-asice [--no-open] file [file...]
+
+Extracts .asice, .sce, .asics, .scs, and .zip containers into a new folder
+beside each file and opens that folder. An existing folder is never
+overwritten. The signature inside the container is not checked.
+EOF
+}
+
+no_open=0
+files=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --no-open) no_open=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    --) shift; files+=("$@"); break ;;
+    -*) printf '%s: unknown option: %s\n' "$TITLE" "$1" &gt;&amp;2; exit 2 ;;
+    *) files+=("$1"); shift ;;
+  esac
+done
+
+warn() {
+  printf '%s: %s\n' "$TITLE" "$1" &gt;&amp;2
+  if [ -n "${ASICE_QUICK_ACTION:-}" ] &amp;&amp; [ -x /usr/bin/osascript ]; then
+    /usr/bin/osascript -e 'on run argv' \
+      -e 'display alert (item 1 of argv) message (item 2 of argv) as warning' \
+      -e 'end run' "$TITLE" "$1" &gt;/dev/null 2&gt;&amp;1 || true
+  fi
+}
+
+finish() {
+  # Automator adds its own error dialog if a Quick Action exits non-zero.
+  if [ -n "${ASICE_QUICK_ACTION:-}" ]; then
+    exit 0
+  fi
+  exit "$1"
+}
+
+if [ "${#files[@]}" -eq 0 ]; then
+  if [ -n "${ASICE_QUICK_ACTION:-}" ]; then
+    exit 0
+  fi
+  usage &gt;&amp;2
+  finish 2
+fi
+
+is_container() {
+  case "$(basename "$1")" in
+    *.[aA][sS][iI][cC][eE]|*.[aA][sS][iI][cC][sS]|*.[sS][cC][eE]|*.[sS][cC][sS]|*.[zZ][iI][pP])
+      return 0
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
+entry_is_unsafe() {
+  local name="${1%/}"
+  name="${name#./}"
+  [ -n "$name" ] || return 1
+  case "$name" in
+    /*|..|../*|*/..|*/../*|*\\*|[A-Za-z]:*) return 0 ;;
+  esac
+  return 1
+}
+
+safe_remove() {
+  local dest="$1"
+  case "$dest" in
+    ""|/|"$HOME"|.) return 0 ;;
+  esac
+  [ -d "$dest" ] &amp;&amp; [ ! -L "$dest" ] || return 0
+  /bin/rm -rf -- "$dest"
+}
+
+# Refuse archives that would write outside the destination, plant a symlink,
+# or expand without bound. Listing uses bsdtar, which is /usr/bin/tar on macOS
+# and keeps Unicode names that unzip mis-decodes.
+inspect_archive() {
+  local archive="$1"
+  local base listing details count=0 total
+  base="$(basename "$archive")"
+
+  # UTF-8, not C. In the C locale bsdtar prints non-ASCII names as
+  # octal escapes, and those backslashes look like a Windows path.
+  if ! listing="$(LC_ALL=en_US.UTF-8 /usr/bin/tar -tf "$archive" 2&gt;/dev/null)"; then
+    warn "Could not read archive: $base"
+    return 1
+  fi
+
+  while IFS= read -r entry || [ -n "${entry:-}" ]; do
+    [ -n "$entry" ] || continue
+    count=$((count + 1))
+    if [ "$count" -gt "$MAX_ENTRIES" ]; then
+      warn "Too many entries: $base"
+      return 1
+    fi
+    if entry_is_unsafe "$entry"; then
+      warn "Refusing unsafe path in $base: $entry"
+      return 1
+    fi
+  done &lt;&lt;&lt;"$listing"
+
+  if [ "$count" -eq 0 ]; then
+    warn "Archive is empty: $base"
+    return 1
+  fi
+
+  if ! details="$(LC_ALL=C /usr/bin/tar -tvf "$archive" 2&gt;/dev/null)"; then
+    warn "Could not read archive: $base"
+    return 1
+  fi
+  if printf '%s\n' "$details" | LC_ALL=C grep -q '^l'; then
+    warn "Refusing symbolic link in $base"
+    return 1
+  fi
+
+  total="$(printf '%s\n' "$details" | LC_ALL=C awk '{ if ($5 ~ /^[0-9]+$/) s += $5 } END { print s+0 }')"
+  if ! [[ "$total" =~ ^[0-9]+$ ]]; then
+    warn "Could not read archive size: $base"
+    return 1
+  fi
+  if [ "$total" -gt "$MAX_BYTES" ]; then
+    warn "Archive expands past the limit: $base"
+    return 1
+  fi
+  return 0
+}
+
+unpack_one() {
+  local f="$1"
+  local parent base archive stem dest n=1
+
+  if [ ! -f "$f" ]; then
+    warn "Not a file: $(basename "$f")"
+    return 1
+  fi
+
+  parent="$(cd "$(dirname "$f")" &amp;&amp; pwd)" || {
+    warn "Cannot open the folder of $(basename "$f")"
+    return 1
+  }
+  base="$(basename "$f")"
+  archive="$parent/$base"
+  stem="${base%.*}"
+  if [ -z "$stem" ] || [ "$stem" = "$base" ]; then
+    warn "Cannot name a folder for $base"
+    return 1
+  fi
+
+  if ! inspect_archive "$archive"; then
+    return 1
+  fi
+
+  dest="$parent/$stem"
+  while [ -e "$dest" ] || [ -L "$dest" ]; do
+    dest="$parent/$stem-$n"
+    n=$((n + 1))
+    if [ "$n" -gt 1000 ]; then
+      warn "Too many existing folders for $base"
+      return 1
+    fi
+  done
+
+  /bin/mkdir -- "$dest" || {
+    warn "Cannot create a folder for $base"
+    return 1
+  }
+
+  if ! /usr/bin/ditto -x -k -- "$archive" "$dest"; then
+    warn "Could not extract: $base"
+    safe_remove "$dest"
+    return 1
+  fi
+
+  # ditto keeps writes inside the destination, but a symlink member still
+  # points outside it. Do not leave that folder for Finder to open.
+  if /usr/bin/find "$dest" -type l -print -quit | /usr/bin/grep -q .; then
+    warn "Refusing symbolic link in $base"
+    safe_remove "$dest"
+    return 1
+  fi
+
+  if [ "$no_open" -eq 0 ]; then
+    /usr/bin/open "$dest" || true
+  fi
+  return 0
+}
+
+status=0
+seen=0
+for f in "${files[@]}"; do
+  if ! is_container "$f"; then
+    continue
+  fi
+  seen=1
+  if ! unpack_one "$f"; then
+    status=1
+  fi
+done
+
+if [ "$seen" -eq 0 ]; then
+  if [ -z "${ASICE_QUICK_ACTION:-}" ]; then
+    printf '%s: no ASiC or ZIP container in the arguments.\n' "$TITLE" &gt;&amp;2
+    finish 2
+  fi
+  finish 0
+fi
+
+finish "$status"
+</string>
+					<key>CheckedForUserDefaultShell</key>
+					<true/>
+					<key>inputMethod</key>
+					<integer>1</integer>
+					<key>shell</key>
+					<string>/bin/bash</string>
+					<key>source</key>
+					<string></string>
+				</dict>
+				<key>BundleIdentifier</key>
+				<string>com.apple.RunShellScript</string>
+				<key>CFBundleVersion</key>
+				<string>2.0.3</string>
+				<key>CanShowSelectedItemsWhenRun</key>
+				<false/>
+				<key>CanShowWhenRun</key>
+				<true/>
+				<key>Category</key>
+				<array>
+					<string>AMCategoryUtilities</string>
+				</array>
+				<key>Class Name</key>
+				<string>RunShellScriptAction</string>
+				<key>InputUUID</key>
+				<string>A1B2C3D4-0000-4000-8000-000000000001</string>
+				<key>Keywords</key>
+				<array>
+					<string>Shell</string>
+				</array>
+				<key>OutputUUID</key>
+				<string>A1B2C3D4-0000-4000-8000-000000000002</string>
+				<key>UUID</key>
+				<string>A1B2C3D4-0000-4000-8000-000000000003</string>
+				<key>UnlocalizedApplications</key>
+				<array>
+					<string>Automator</string>
+				</array>
+				<key>arguments</key>
+				<dict/>
+				<key>isViewVisible</key>
+				<integer>1</integer>
+				<key>location</key>
+				<string>309.5:253.0</string>
+			</dict>
+			<key>isViewVisible</key>
+			<integer>1</integer>
+		</dict>
+	</array>
+	<key>connectors</key>
+	<dict/>
+	<key>workflowMetaData</key>
+	<dict>
+		<key>applicationBundleIDsByPath</key>
+		<dict/>
+		<key>applicationPaths</key>
+		<array/>
+		<key>inputTypeIdentifier</key>
+		<string>com.apple.Automator.fileSystemObject</string>
+		<key>outputTypeIdentifier</key>
+		<string>com.apple.Automator.nothing</string>
+		<key>presentationMode</key>
+		<integer>15</integer>
+		<key>processesInput</key>
+		<false/>
+		<key>serviceApplicationBundleID</key>
+		<string>com.apple.finder</string>
+		<key>serviceApplicationPath</key>
+		<string>/System/Library/CoreServices/Finder.app</string>
+		<key>serviceInputTypeIdentifier</key>
+		<string>com.apple.Automator.fileSystemObject</string>
+		<key>serviceOutputTypeIdentifier</key>
+		<string>com.apple.Automator.nothing</string>
+		<key>serviceProcessesInput</key>
+		<false/>
+		<key>systemImageName</key>
+		<string>NSActionTemplate</string>
+		<key>useAutomaticInputType</key>
+		<false/>
+		<key>workflowTypeIdentifier</key>
+		<string>com.apple.Automator.servicesMenu</string>
+	</dict>
+</dict>
+</plist>
