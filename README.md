@@ -90,7 +90,7 @@ To check the signature, use a validator on the original container:
 
 macOS Monterey or later. No extra software. The Quick Action uses `ditto`, which ships with macOS.
 
-Double-click `Unpack ASiC-E.workflow` and confirm Install.
+Download [Unpack-ASiC-E.workflow.zip](https://github.com/chaossme/asice-quick-action/releases/latest) from Releases, unzip it, double-click `Unpack ASiC-E.workflow`, and confirm Install.
 
 Or, from a checkout of this repository:
 
